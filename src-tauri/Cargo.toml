@@ -1,6 +1,6 @@
 [package]
 name = "rez"
-version = "0.2.0"
+version = "0.2.1"
 description = "REZ - per-game stretched resolution and crosshair overlay"
 authors = ["REZ contributors"]
 license = "MIT"
