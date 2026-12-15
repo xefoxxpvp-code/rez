@@ -17,6 +17,7 @@ const base: Crosshair = {
   imageOpacity: 1,
   offsetX: 0,
   offsetY: 0,
+  scale: 1,
 };
 
 describe("shapes", () => {

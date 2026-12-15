@@ -189,6 +189,9 @@ export default function CrosshairEditor({ crosshair: c, onChange }: Props) {
             ))}
           </div>
           <section className="grid grid-cols-2 gap-x-5 gap-y-3 rounded-[22px] bg-white/[0.03] p-4">
+            <div className="col-span-full">
+              <Slider label={t("xh.scale")} value={c.scale} min={0.5} max={5} step={0.1} onChange={(v) => set({ scale: v })} />
+            </div>
             {c.inner.enabled ? (
               <>
                 <LengthPair lines={c.inner} onChange={(patch) => setLines("inner", patch)} />

@@ -85,6 +85,8 @@ pub struct Crosshair {
     pub image_opacity: f32,
     pub offset_x: i32,
     pub offset_y: i32,
+    /// Multiplies every size above ("Taille globale").
+    pub scale: f32,
 }
 
 impl Default for Crosshair {
@@ -104,6 +106,7 @@ impl Default for Crosshair {
             image_opacity: 1.0,
             offset_x: 0,
             offset_y: 0,
+            scale: 1.0,
         }
     }
 }
@@ -151,6 +154,7 @@ impl Crosshair {
             image_opacity: unit(self.image_opacity),
             offset_x: self.offset_x.clamp(-500, 500),
             offset_y: self.offset_y.clamp(-500, 500),
+            scale: if self.scale.is_nan() { 1.0 } else { self.scale.clamp(0.25, 8.0) },
             ..self.clone()
         }
     }
@@ -182,6 +186,7 @@ mod tests {
         c.dot.size = -5.0;
         c.image_scale = 1e6;
         c.offset_x = i32::MAX;
+        c.scale = f32::INFINITY;
         let s = c.sanitized();
         assert_eq!(s.inner.length, MAX_PX);
         assert_eq!(s.inner.gap, 0.0);
@@ -192,6 +197,7 @@ mod tests {
         assert_eq!(s.dot.size, 0.0);
         assert!(s.image_scale <= 10.0);
         assert!(s.offset_x <= 500);
+        assert_eq!(s.scale, 8.0);
     }
 
     #[test]

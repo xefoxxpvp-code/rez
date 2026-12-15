@@ -78,7 +78,7 @@ pub const MAX_CANVAS: u32 = 2049;
 /// arms uneven once the GPU stretches 4:3 back to the panel (2 px arms becoming 2.67 px).
 pub fn render(c: &Crosshair, scale: f32, x_factor: f32, image_dir: &Path) -> RgbaImage {
     let c = &c.sanitized();
-    let scale = if scale.is_finite() { scale.clamp(0.1, 8.0) } else { 1.0 };
+    let scale = if scale.is_finite() { (scale * c.scale).clamp(0.1, 8.0) } else { c.scale };
     let x_factor = if x_factor.is_finite() { x_factor.clamp(0.1, 4.0) } else { 1.0 };
     let squeezed = (x_factor - 1.0).abs() > 1e-4;
     let o = if c.outline.enabled { px_round(c.outline.thickness * scale).max(1) } else { 0 };
@@ -313,6 +313,15 @@ mod tests {
         let (cx, cy) = center(&img);
         assert_eq!(px(&img, cx + 8, cy), [0, 255, 0, 255]);
         assert_eq!(px(&img, cx + 3, cy)[3], 0, "inside the doubled gap (outline starts at +4)");
+    }
+
+    #[test]
+    fn crosshair_scale_multiplies_the_render_scale() {
+        let mut big = preset("Classique");
+        big.scale = 2.0;
+        let a = render(&big, 1.0, 1.0, none());
+        let b = render(&preset("Classique"), 2.0, 1.0, none());
+        assert_eq!((a.width, a.pixels), (b.width, b.pixels));
     }
 
     #[test]

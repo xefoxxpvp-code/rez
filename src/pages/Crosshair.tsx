@@ -28,6 +28,7 @@ const BLANK: CrosshairModel = {
   imageOpacity: 1,
   offsetX: 0,
   offsetY: 0,
+  scale: 1,
 };
 
 /** Crosshair library: pick one on the left, edit it on the right. Edits save themselves. */

@@ -51,6 +51,8 @@ export interface Crosshair {
   imageOpacity: number;
   offsetX: number;
   offsetY: number;
+  /** Multiplies every size ("Taille globale"). */
+  scale: number;
 }
 
 export interface Imported {
