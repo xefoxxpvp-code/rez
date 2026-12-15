@@ -3,49 +3,43 @@
 
 use std::path::Path;
 
-use tiny_skia::{Color, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, Transform};
+use tiny_skia::{Color, FilterQuality, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, Transform};
 
 use super::model::{Crosshair, Lines};
 use crate::imaging::{decode_png, encode_png, unpremultiply, RgbaImage};
 
-/// Integer pixel layout of one set of arms.
+/// Integer pixel layout of one set of arms, on the panel's pixel grid.
 struct Arms {
-    gap_x: i32,
-    gap_y: i32,
-    len_x: i32,
-    len_y: i32,
-    /// Thickness of horizontal arms (rows) and of vertical arms (columns).
-    thick_h: i32,
-    thick_v: i32,
+    gap: i32,
+    len_h: i32,
+    len_v: i32,
+    thick: i32,
 }
 
 fn px_round(v: f32) -> i32 {
     v.round() as i32
 }
 
-fn arms(lines: &Lines, scale: f32, x_factor: f32) -> Arms {
+fn arms(lines: &Lines, scale: f32) -> Arms {
     let vertical = lines.vertical_length.unwrap_or(lines.length);
     Arms {
-        gap_x: px_round(lines.gap * scale * x_factor),
-        gap_y: px_round(lines.gap * scale),
-        len_x: px_round(lines.length * scale * x_factor).max(1),
-        len_y: px_round(vertical * scale).max(1),
-        thick_h: px_round(lines.thickness * scale).max(1),
-        thick_v: px_round(lines.thickness * scale * x_factor).max(1),
+        gap: px_round(lines.gap * scale),
+        len_h: px_round(lines.length * scale).max(1),
+        len_v: px_round(vertical * scale).max(1),
+        thick: px_round(lines.thickness * scale).max(1),
     }
 }
 
 /// Rectangles (x, y, w, h) of the arms around center pixel (c, c).
 fn arm_rects(a: &Arms, c: i32, t_style: bool) -> Vec<(i32, i32, i32, i32)> {
-    let row = c - a.thick_h / 2;
-    let col = c - a.thick_v / 2;
+    let edge = c - a.thick / 2;
     let mut rects = vec![
-        (c + a.gap_x, row, a.len_x, a.thick_h),                     // right
-        (c - a.gap_x - a.len_x + 1, row, a.len_x, a.thick_h),       // left
-        (col, c + a.gap_y, a.thick_v, a.len_y),                     // bottom
+        (c + a.gap, edge, a.len_h, a.thick),                 // right
+        (c - a.gap - a.len_h + 1, edge, a.len_h, a.thick),   // left
+        (edge, c + a.gap, a.thick, a.len_v),                 // bottom
     ];
     if !t_style {
-        rects.push((col, c - a.gap_y - a.len_y + 1, a.thick_v, a.len_y)); // top
+        rects.push((edge, c - a.gap - a.len_v + 1, a.thick, a.len_v)); // top
     }
     rects
 }
@@ -57,14 +51,14 @@ fn paint(r: u8, g: u8, b: u8, opacity: f32, anti_alias: bool) -> Paint<'static> 
     p
 }
 
-fn fill(pm: &mut Pixmap, (x, y, w, h): (i32, i32, i32, i32), p: &Paint) {
+fn fill(pm: &mut Pixmap, (x, y, w, h): (i32, i32, i32, i32), p: &Paint, t: Transform) {
     if let Some(rect) = Rect::from_xywh(x as f32, y as f32, w as f32, h as f32) {
-        pm.fill_rect(rect, p, Transform::identity(), None);
+        pm.fill_rect(rect, p, t, None);
     }
 }
 
-fn grow((x, y, w, h): (i32, i32, i32, i32), ox: i32, oy: i32) -> (i32, i32, i32, i32) {
-    (x - ox, y - oy, w + 2 * ox, h + 2 * oy)
+fn grow((x, y, w, h): (i32, i32, i32, i32), o: i32) -> (i32, i32, i32, i32) {
+    (x - o, y - o, w + 2 * o, h + 2 * o)
 }
 
 fn load_image(c: &Crosshair, image_dir: &Path) -> Option<RgbaImage> {
@@ -78,24 +72,28 @@ pub const MAX_CANVAS: u32 = 2049;
 
 /// Renders the crosshair centered on an odd, square canvas. Pixels are premultiplied RGBA;
 /// the center pixel is (width / 2, height / 2).
+///
+/// Shapes are laid out on whole pixels of the panel, then squeezed horizontally by `x_factor`
+/// with anti-aliasing. Rounding each squeezed size to whole pixels instead would make the
+/// arms uneven once the GPU stretches 4:3 back to the panel (2 px arms becoming 2.67 px).
 pub fn render(c: &Crosshair, scale: f32, x_factor: f32, image_dir: &Path) -> RgbaImage {
     let c = &c.sanitized();
     let scale = if scale.is_finite() { scale.clamp(0.1, 8.0) } else { 1.0 };
     let x_factor = if x_factor.is_finite() { x_factor.clamp(0.1, 4.0) } else { 1.0 };
+    let squeezed = (x_factor - 1.0).abs() > 1e-4;
     let o = if c.outline.enabled { px_round(c.outline.thickness * scale).max(1) } else { 0 };
-    let o_x = if c.outline.enabled { px_round(c.outline.thickness * scale * x_factor).max(1) } else { 0 };
     let image = load_image(c, image_dir);
     let line_sets: Vec<(&Lines, Arms)> = [&c.inner, &c.outer]
         .into_iter()
         .filter(|l| l.enabled && image.is_none())
-        .map(|l| (l, arms(l, scale, x_factor)))
+        .map(|l| (l, arms(l, scale)))
         .collect();
 
     // Half-size of the drawing, in pixels.
     let mut extent = 0i32;
     for (_, a) in &line_sets {
         // A negative gap puts the arms on the other side of the center: size by magnitude.
-        extent = extent.max(a.gap_x.abs() + a.len_x).max(a.gap_y.abs() + a.len_y);
+        extent = extent.max(a.gap.abs() + a.len_h).max(a.gap.abs() + a.len_v);
     }
     let dot = px_round(c.dot.size * scale).max(1);
     if c.dot.enabled && image.is_none() {
@@ -110,61 +108,65 @@ pub fn render(c: &Crosshair, scale: f32, x_factor: f32, image_dir: &Path) -> Rgb
     if let Some(img) = &image {
         extent = extent.max(((img.width.max(img.height)) as f32 * img_scale / 2.0).ceil() as i32);
     }
-    extent = (extent + o + 2).min((MAX_CANVAS as i32 - 1) / 2);
+    extent += o + 2;
+    // A widening factor (> 1) needs room on the sides too.
+    extent = (extent as f32 * x_factor.max(1.0)).ceil() as i32;
+    extent = extent.min((MAX_CANVAS as i32 - 1) / 2);
     let size = (2 * extent + 1) as u32;
     let center = extent;
     let mut pm = Pixmap::new(size, size).expect("non-zero canvas");
     let (r, g, b) = c.rgb();
+    let cx = center as f32 + 0.5;
 
     if let Some(img) = image {
         if let Some(src) = premultiplied_pixmap(&img) {
             let (w, h) = (img.width as f32 * img_scale * x_factor, img.height as f32 * img_scale);
-            let tx = center as f32 + 0.5 - w / 2.0;
-            let ty = center as f32 + 0.5 - h / 2.0;
-            let pp = PixmapPaint { opacity: c.image_opacity.clamp(0.0, 1.0), ..PixmapPaint::default() };
+            let tx = cx - w / 2.0;
+            let ty = cx - h / 2.0;
+            let pp = PixmapPaint { opacity: c.image_opacity.clamp(0.0, 1.0), quality: FilterQuality::Bicubic, ..PixmapPaint::default() };
             let t = Transform::from_scale(img_scale * x_factor, img_scale).post_translate(tx, ty);
             pm.draw_pixmap(0, 0, src.as_ref(), &pp, t, None);
         }
         return finish(pm);
     }
 
-    let outline = paint(0, 0, 0, c.outline.opacity, false);
+    // Horizontal squeeze around the center pixel's middle.
+    let t = Transform::from_row(x_factor, 0.0, 0.0, 1.0, cx * (1.0 - x_factor), 0.0);
+    let outline = paint(0, 0, 0, c.outline.opacity, squeezed);
     let ring = |pm: &mut Pixmap, width: f32, p: &Paint| {
-        let cx = center as f32 + 0.5;
-        let rect = Rect::from_xywh(cx - ring_r * x_factor, cx - ring_r, 2.0 * ring_r * x_factor, 2.0 * ring_r);
+        let rect = Rect::from_xywh(cx - ring_r, cx - ring_r, 2.0 * ring_r, 2.0 * ring_r);
         if let Some(path) = rect.and_then(PathBuilder::from_oval) {
             let stroke = Stroke { width, ..Stroke::default() };
-            pm.stroke_path(&path, p, &stroke, Transform::identity(), None);
+            pm.stroke_path(&path, p, &stroke, t, None);
         }
     };
-    let dot_rect = (center - (px_round(c.dot.size * scale * x_factor).max(1)) / 2, center - dot / 2,
-                    px_round(c.dot.size * scale * x_factor).max(1), dot);
+    let dot_rect = (center - dot / 2, center - dot / 2, dot, dot);
 
     // Outlines first, under every shape.
     if o > 0 {
         for (_, a) in &line_sets {
             for rect in arm_rects(a, center, c.t_style) {
-                fill(&mut pm, grow(rect, o_x, o), &outline);
+                fill(&mut pm, grow(rect, o), &outline, t);
             }
         }
         if c.dot.enabled {
-            fill(&mut pm, grow(dot_rect, o_x, o), &outline);
+            fill(&mut pm, grow(dot_rect, o), &outline, t);
         }
         if c.circle.enabled {
             ring(&mut pm, ring_w + 2.0 * o as f32, &paint(0, 0, 0, c.outline.opacity, true));
         }
     }
     for (lines, a) in &line_sets {
-        let p = paint(r, g, b, lines.opacity, false);
+        let p = paint(r, g, b, lines.opacity, squeezed);
         for rect in arm_rects(a, center, c.t_style) {
-            fill(&mut pm, rect, &p);
+            fill(&mut pm, rect, &p, t);
         }
     }
     if c.circle.enabled {
         ring(&mut pm, ring_w, &paint(r, g, b, c.circle.opacity, true));
     }
     if c.dot.enabled {
-        fill(&mut pm, dot_rect, &paint(r, g, b, c.dot.opacity, false));
+        fill(&mut pm, dot_rect, &paint(r, g, b, c.dot.opacity, squeezed), t);
     }
     finish(pm)
 }
@@ -282,7 +284,27 @@ mod tests {
         let img = render(&preset("Classique"), 1.0, 0.5, none());
         let (cx, cy) = center(&img);
         assert_eq!(px(&img, cx + 6, cy)[3], 0, "right arm shortened");
-        assert_eq!(px(&img, cx, cy + 6), [0, 255, 0, 255], "vertical arm unchanged");
+        assert_eq!(px(&img, cx, cy + 6)[3], 255, "vertical arm keeps its height");
+    }
+
+    /// Summed coverage (0..1 per pixel) along row `y` between columns `x0..x1`.
+    fn coverage(img: &RgbaImage, y: u32, x0: u32, x1: u32) -> f32 {
+        (x0..x1).map(|x| px(img, x, y)[3] as f32 / 255.0).sum()
+    }
+
+    #[test]
+    fn squeeze_keeps_arm_weight_exact() {
+        // 4:3 stretched on 16:9: a 2 px arm must cover 1.5 desktop px (2 px once stretched),
+        // not be rounded to 2 desktop px (2.67 px once stretched).
+        let mut c = preset("Classique");
+        c.outline.enabled = false;
+        let img = render(&c, 1.0, 0.75, none());
+        let (cx, cy) = center(&img);
+        let w = coverage(&img, cy + 6, 0, img.width);
+        assert!((w - 1.5).abs() < 0.1, "vertical arm width {w}");
+        let right = coverage(&img, cy, cx + 1, img.width);
+        let left = coverage(&img, cy, 0, cx);
+        assert!((right - 4.5).abs() < 0.1 && (left - 4.5).abs() < 0.1, "arms {left} / {right}");
     }
 
     #[test]

@@ -10,7 +10,8 @@ interface Props {
 
 /**
  * The crosshair over a dim game-like scene. The image is drawn by the Rust renderer at 2x and
- * shown at its natural pixel size halved, so thumbnails stay crisp.
+ * shown one image pixel per screen pixel (whatever the Windows display scaling), so it is never
+ * resampled; a crosshair too big for the box is scaled down smoothly.
  */
 export default function CrosshairPreview({ crosshair, className = "h-16 w-16", debounceMs = 0 }: Props) {
   const url = useCrosshairPreview(crosshair, debounceMs);
@@ -23,7 +24,7 @@ export default function CrosshairPreview({ crosshair, className = "h-16 w-16", d
       }}
     >
       <span aria-hidden="true" className="absolute inset-x-0 top-[58%] h-px bg-white/5" />
-      {url ? <img src={url} alt="" className="relative max-h-full max-w-full [image-rendering:pixelated]" /> : null}
+      {url ? <img srcSet={`${url} ${window.devicePixelRatio}x`} alt="" className="relative max-h-full max-w-full object-contain" /> : null}
     </div>
   );
 }
