@@ -1,8 +1,10 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { SWATCHES } from "../lib/crosshair";
+import { previewCrosshairOnScreen } from "../lib/api";
+import { SHAPES, SWATCHES, shapeOf, withShape } from "../lib/crosshair";
 import type { Crosshair, Lines } from "../lib/types";
 import CrosshairPreview from "./CrosshairPreview";
+import Icon from "./Icon";
 
 interface Props {
   crosshair: Crosshair;
@@ -57,15 +59,65 @@ function Section({ title, toggle, children }: { title: string; toggle?: ReactNod
   );
 }
 
-/** Every crosshair setting, with a live preview drawn by the overlay renderer. */
+/**
+ * Left & right and top & bottom arm lengths. Linked (the default), both sliders move together;
+ * unlinked, top & bottom get their own length (Valorant's "unlinked lines").
+ */
+function LengthPair({ lines, onChange }: { lines: Lines; onChange: (patch: Partial<Lines>) => void }) {
+  const { t } = useTranslation();
+  const linked = lines.verticalLength === null;
+  return (
+    <div className="col-span-full grid grid-cols-[1fr_auto_1fr] items-end gap-3">
+      <Slider label={t("xh.horizontal")} value={lines.length} min={0} max={20} step={0.5} onChange={(v) => onChange({ length: v })} />
+      <button
+        type="button"
+        aria-pressed={linked}
+        aria-label={linked ? t("xh.unlink") : t("xh.link")}
+        title={linked ? t("xh.unlink") : t("xh.link")}
+        onClick={() => onChange({ verticalLength: linked ? lines.length : null })}
+        className={`mb-0.5 grid h-8 w-8 place-items-center rounded-full transition-colors ${
+          linked ? "bg-blue-600/20 text-blue-300 hover:bg-blue-600/30" : "bg-white/5 text-zinc-400 hover:bg-white/[0.08] hover:text-white"
+        }`}
+      >
+        <Icon name={linked ? "link" : "unlink"} />
+      </button>
+      <Slider
+        label={t("xh.vertical")}
+        value={lines.verticalLength ?? lines.length}
+        min={0}
+        max={20}
+        step={0.5}
+        onChange={(v) => onChange(linked ? { length: v } : { verticalLength: v })}
+      />
+    </div>
+  );
+}
+
+/**
+ * Simple crosshair editor (shape, colour, three sizes) with every other setting folded under
+ * "Réglages avancés". The preview is drawn by the overlay renderer and can be shown on screen.
+ */
 export default function CrosshairEditor({ crosshair: c, onChange }: Props) {
   const { t } = useTranslation();
   const set = (patch: Partial<Crosshair>) => onChange({ ...c, ...patch });
   const setLines = (key: "inner" | "outer", patch: Partial<Lines>) => onChange({ ...c, [key]: { ...c[key], ...patch } });
+  const shape = shapeOf(c);
+
+  // On-screen preview: follows every edit, ends when turned off or when the editor goes away.
+  const [onScreen, setOnScreen] = useState(false);
+  useEffect(() => {
+    if (!onScreen) return;
+    const timer = window.setTimeout(() => void previewCrosshairOnScreen(c).catch(() => {}), 30);
+    return () => window.clearTimeout(timer);
+  }, [onScreen, c]);
+  useEffect(() => {
+    if (!onScreen) return;
+    return () => void previewCrosshairOnScreen(null).catch(() => {});
+  }, [onScreen]);
 
   const linesFields = (key: "inner" | "outer") => (
     <>
-      <Slider label={t("xh.length")} value={c[key].length} min={0} max={20} step={0.5} onChange={(v) => setLines(key, { length: v })} />
+      <LengthPair lines={c[key]} onChange={(patch) => setLines(key, patch)} />
       <Slider label={t("xh.thickness")} value={c[key].thickness} min={0.5} max={10} step={0.5} onChange={(v) => setLines(key, { thickness: v })} />
       <Slider label={t("xh.gap")} value={c[key].gap} min={-5} max={20} step={0.5} onChange={(v) => setLines(key, { gap: v })} />
       <Slider label={t("xh.opacity")} value={c[key].opacity} min={0} max={1} step={0.05} onChange={(v) => setLines(key, { opacity: v })} />
@@ -74,7 +126,21 @@ export default function CrosshairEditor({ crosshair: c, onChange }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
-      <CrosshairPreview crosshair={c} className="h-48 w-full" debounceMs={60} />
+      <div className="relative">
+        <CrosshairPreview crosshair={c} className="h-48 w-full" debounceMs={60} />
+        <button
+          type="button"
+          aria-pressed={onScreen}
+          onClick={() => setOnScreen(!onScreen)}
+          className={`absolute right-3 top-3 inline-flex h-9 items-center gap-2 rounded-full px-4 text-xs font-extrabold uppercase tracking-wide transition-colors ${
+            onScreen ? "bg-blue-600 text-white hover:bg-blue-500" : "bg-black/50 text-white hover:bg-black/70"
+          }`}
+        >
+          <Icon name={onScreen ? "eyeOff" : "eye"} />
+          {onScreen ? t("xh.onScreenStop") : t("xh.onScreen")}
+        </button>
+      </div>
+      {onScreen ? <p className="m-0 -mt-2 text-xs font-semibold text-blue-300">{t("xh.onScreenHint")}</p> : null}
 
       <div className="flex flex-wrap items-center gap-3">
         <input
@@ -103,70 +169,118 @@ export default function CrosshairEditor({ crosshair: c, onChange }: Props) {
         </div>
       </div>
 
-      {c.image ? (
-        <Section title={t("xh.image")}>
-          <Slider label={t("xh.size")} value={c.imageScale} min={0.1} max={3} step={0.05} onChange={(v) => set({ imageScale: v })} />
-          <Slider label={t("xh.opacity")} value={c.imageOpacity} min={0} max={1} step={0.05} onChange={(v) => set({ imageOpacity: v })} />
-        </Section>
-      ) : (
+      {c.image ? null : (
         <>
-          <Section
-            title={t("xh.lines")}
-            toggle={
-              <div className="flex gap-2">
-                <Toggle on={c.tStyle} label={t("xh.tStyle")} onToggle={() => set({ tStyle: !c.tStyle })} />
-                <Toggle on={c.inner.enabled} label={t("xh.shown")} onToggle={() => setLines("inner", { enabled: !c.inner.enabled })} />
-              </div>
-            }
-          >
-            {c.inner.enabled ? linesFields("inner") : null}
-          </Section>
-          <Section
-            title={t("xh.outline")}
-            toggle={<Toggle on={c.outline.enabled} label={t("xh.shown")} onToggle={() => set({ outline: { ...c.outline, enabled: !c.outline.enabled } })} />}
-          >
-            {c.outline.enabled ? (
+          <div role="radiogroup" aria-label={t("xh.shape")} className="grid grid-cols-5 gap-2">
+            {SHAPES.map((s) => (
+              <button
+                key={s}
+                type="button"
+                role="radio"
+                aria-checked={shape === s}
+                onClick={() => onChange(withShape(c, s))}
+                className={`flex flex-col items-center gap-1.5 rounded-[18px] p-2 text-xs font-bold transition-colors ${
+                  shape === s ? "bg-blue-600/20 text-blue-200 ring-2 ring-blue-500" : "bg-white/[0.03] text-zinc-400 hover:bg-white/[0.06] hover:text-white"
+                }`}
+              >
+                <CrosshairPreview crosshair={withShape(c, s)} className="h-14 w-full" />
+                {t(`xh.shapes.${s}`)}
+              </button>
+            ))}
+          </div>
+          <section className="grid grid-cols-2 gap-x-5 gap-y-3 rounded-[22px] bg-white/[0.03] p-4">
+            {c.inner.enabled ? (
               <>
-                <Slider label={t("xh.thickness")} value={c.outline.thickness} min={0.5} max={4} step={0.5} onChange={(v) => set({ outline: { ...c.outline, thickness: v } })} />
-                <Slider label={t("xh.opacity")} value={c.outline.opacity} min={0} max={1} step={0.05} onChange={(v) => set({ outline: { ...c.outline, opacity: v } })} />
+                <LengthPair lines={c.inner} onChange={(patch) => setLines("inner", patch)} />
+                <Slider label={t("xh.thickness")} value={c.inner.thickness} min={0.5} max={10} step={0.5} onChange={(v) => setLines("inner", { thickness: v })} />
+                <Slider label={t("xh.gap")} value={c.inner.gap} min={-5} max={20} step={0.5} onChange={(v) => setLines("inner", { gap: v })} />
               </>
             ) : null}
-          </Section>
-          <Section
-            title={t("xh.dot")}
-            toggle={<Toggle on={c.dot.enabled} label={t("xh.shown")} onToggle={() => set({ dot: { ...c.dot, enabled: !c.dot.enabled } })} />}
-          >
-            {c.dot.enabled ? (
-              <>
-                <Slider label={t("xh.size")} value={c.dot.size} min={1} max={12} step={0.5} onChange={(v) => set({ dot: { ...c.dot, size: v } })} />
-                <Slider label={t("xh.opacity")} value={c.dot.opacity} min={0} max={1} step={0.05} onChange={(v) => set({ dot: { ...c.dot, opacity: v } })} />
-              </>
-            ) : null}
-          </Section>
-          <Section
-            title={t("xh.circle")}
-            toggle={<Toggle on={c.circle.enabled} label={t("xh.shown")} onToggle={() => set({ circle: { ...c.circle, enabled: !c.circle.enabled } })} />}
-          >
             {c.circle.enabled ? (
-              <>
-                <Slider label={t("xh.radius")} value={c.circle.radius} min={2} max={40} step={0.5} onChange={(v) => set({ circle: { ...c.circle, radius: v } })} />
-                <Slider label={t("xh.thickness")} value={c.circle.thickness} min={1} max={8} step={0.5} onChange={(v) => set({ circle: { ...c.circle, thickness: v } })} />
-              </>
+              <Slider label={t("xh.radius")} value={c.circle.radius} min={2} max={40} step={0.5} onChange={(v) => set({ circle: { ...c.circle, radius: v } })} />
             ) : null}
-          </Section>
-          <Section
-            title={t("xh.outer")}
-            toggle={<Toggle on={c.outer.enabled} label={t("xh.shown")} onToggle={() => setLines("outer", { enabled: !c.outer.enabled })} />}
-          >
-            {c.outer.enabled ? linesFields("outer") : null}
-          </Section>
+            {c.dot.enabled ? (
+              <Slider label={t("xh.dotSize")} value={c.dot.size} min={1} max={12} step={0.5} onChange={(v) => set({ dot: { ...c.dot, size: v } })} />
+            ) : null}
+            <div className="col-span-full flex">
+              <Toggle on={c.outline.enabled} label={t("xh.outline")} onToggle={() => set({ outline: { ...c.outline, enabled: !c.outline.enabled } })} />
+            </div>
+          </section>
         </>
       )}
 
-      <Section title={t("xh.offset")}>
-        <Slider label="X" value={c.offsetX} min={-50} max={50} step={1} onChange={(v) => set({ offsetX: v })} />
-        <Slider label="Y" value={c.offsetY} min={-50} max={50} step={1} onChange={(v) => set({ offsetY: v })} />
-      </Section>
+      <details className="group">
+        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-full px-1 py-2 text-xs font-extrabold uppercase tracking-wide text-zinc-400 transition-colors hover:text-white">
+          <Icon name="chevron" className="h-4 w-4 transition-transform group-open:rotate-90" />
+          {t("xh.advanced")}
+        </summary>
+        <div className="mt-2 flex flex-col gap-4">
+          {c.image ? (
+            <Section title={t("xh.image")}>
+              <Slider label={t("xh.size")} value={c.imageScale} min={0.1} max={3} step={0.05} onChange={(v) => set({ imageScale: v })} />
+              <Slider label={t("xh.opacity")} value={c.imageOpacity} min={0} max={1} step={0.05} onChange={(v) => set({ imageOpacity: v })} />
+            </Section>
+          ) : (
+            <>
+              <Section
+                title={t("xh.lines")}
+                toggle={
+                  <div className="flex gap-2">
+                    <Toggle on={c.tStyle} label={t("xh.tStyle")} onToggle={() => set({ tStyle: !c.tStyle })} />
+                    <Toggle on={c.inner.enabled} label={t("xh.shown")} onToggle={() => setLines("inner", { enabled: !c.inner.enabled })} />
+                  </div>
+                }
+              >
+                {c.inner.enabled ? linesFields("inner") : null}
+              </Section>
+              <Section
+                title={t("xh.outline")}
+                toggle={<Toggle on={c.outline.enabled} label={t("xh.shown")} onToggle={() => set({ outline: { ...c.outline, enabled: !c.outline.enabled } })} />}
+              >
+                {c.outline.enabled ? (
+                  <>
+                    <Slider label={t("xh.thickness")} value={c.outline.thickness} min={0.5} max={4} step={0.5} onChange={(v) => set({ outline: { ...c.outline, thickness: v } })} />
+                    <Slider label={t("xh.opacity")} value={c.outline.opacity} min={0} max={1} step={0.05} onChange={(v) => set({ outline: { ...c.outline, opacity: v } })} />
+                  </>
+                ) : null}
+              </Section>
+              <Section
+                title={t("xh.dot")}
+                toggle={<Toggle on={c.dot.enabled} label={t("xh.shown")} onToggle={() => set({ dot: { ...c.dot, enabled: !c.dot.enabled } })} />}
+              >
+                {c.dot.enabled ? (
+                  <>
+                    <Slider label={t("xh.size")} value={c.dot.size} min={1} max={12} step={0.5} onChange={(v) => set({ dot: { ...c.dot, size: v } })} />
+                    <Slider label={t("xh.opacity")} value={c.dot.opacity} min={0} max={1} step={0.05} onChange={(v) => set({ dot: { ...c.dot, opacity: v } })} />
+                  </>
+                ) : null}
+              </Section>
+              <Section
+                title={t("xh.circle")}
+                toggle={<Toggle on={c.circle.enabled} label={t("xh.shown")} onToggle={() => set({ circle: { ...c.circle, enabled: !c.circle.enabled } })} />}
+              >
+                {c.circle.enabled ? (
+                  <>
+                    <Slider label={t("xh.radius")} value={c.circle.radius} min={2} max={40} step={0.5} onChange={(v) => set({ circle: { ...c.circle, radius: v } })} />
+                    <Slider label={t("xh.thickness")} value={c.circle.thickness} min={1} max={8} step={0.5} onChange={(v) => set({ circle: { ...c.circle, thickness: v } })} />
+                  </>
+                ) : null}
+              </Section>
+              <Section
+                title={t("xh.outer")}
+                toggle={<Toggle on={c.outer.enabled} label={t("xh.shown")} onToggle={() => setLines("outer", { enabled: !c.outer.enabled })} />}
+              >
+                {c.outer.enabled ? linesFields("outer") : null}
+              </Section>
+            </>
+          )}
+
+          <Section title={t("xh.offset")}>
+            <Slider label="X" value={c.offsetX} min={-50} max={50} step={1} onChange={(v) => set({ offsetX: v })} />
+            <Slider label="Y" value={c.offsetY} min={-50} max={50} step={1} onChange={(v) => set({ offsetY: v })} />
+          </Section>
+        </div>
+      </details>
     </div>
   );
 }

@@ -22,6 +22,8 @@ pub enum Input {
     CrosshairRulesChanged { rules: Vec<CrosshairRule>, undistort: bool, hide_with_faceit: bool },
     /// Session show/hide of the crosshair (hotkey).
     ToggleCrosshair,
+    /// Editor preview of a crosshair at the center of the screen; `None` ends it.
+    PreviewCrosshair(Option<Box<crate::crosshair::model::Crosshair>>),
     /// Before an in-app update: back to native, pending layout restored, then ack. Keeps running.
     PrepareForUpdate { ack: std::sync::mpsc::Sender<()> },
     Shutdown { ack: std::sync::mpsc::Sender<()> },
@@ -143,6 +145,10 @@ impl Runtime {
                 let faceit = (self.faceit_running)();
                 let cmd = self.director.toggle(faceit);
                 self.overlay_apply(cmd);
+                return;
+            }
+            Input::PreviewCrosshair(crosshair) => {
+                self.overlay.apply(OverlayCommand::Preview(crosshair));
                 return;
             }
             Input::ProcessExited { pid } => {
@@ -653,6 +659,7 @@ mod tests {
             self.0.lock().unwrap().push(match cmd {
                 Show(spec) => format!("show {} {}", spec.pid, spec.crosshair.name),
                 Hide => "hide".into(),
+                Preview(c) => format!("preview {}", c.map(|c| c.name).unwrap_or_default()),
             });
         }
     }
@@ -673,6 +680,16 @@ mod tests {
 
     fn last(log: &Arc<Mutex<Vec<String>>>) -> Option<String> {
         log.lock().unwrap().last().cloned()
+    }
+
+    #[test]
+    fn preview_input_reaches_overlay() {
+        let (mut h, log) = crosshair_harness(false);
+        let c = crate::crosshair::presets::presets()[1].clone();
+        h.rt.handle_input(Input::PreviewCrosshair(Some(Box::new(c))), Instant::now());
+        assert_eq!(last(&log).as_deref(), Some("preview Plus sans écart"));
+        h.rt.handle_input(Input::PreviewCrosshair(None), Instant::now());
+        assert_eq!(last(&log).as_deref(), Some("preview "));
     }
 
     #[test]

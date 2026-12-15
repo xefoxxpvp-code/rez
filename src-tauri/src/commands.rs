@@ -179,6 +179,12 @@ pub async fn prepare_update(state: State<'_, AppState>) -> Result<(), String> {
     ack_rx.recv_timeout(std::time::Duration::from_secs(3)).map_err(|_| "REZ n'a pas pu se préparer à temps".to_string())
 }
 
+/// Shows `crosshair` at the center of the screen while editing; `None` ends the preview.
+#[tauri::command]
+pub fn preview_crosshair_on_screen(state: State<AppState>, crosshair: Option<Crosshair>) -> Result<(), String> {
+    state.input.send(Input::PreviewCrosshair(crosshair.map(Box::new))).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn set_crosshair_settings(state: State<AppState>, undistort: bool, hide_with_faceit: bool) -> Result<(), String> {
     mutate_crosshairs(&state, |c| {

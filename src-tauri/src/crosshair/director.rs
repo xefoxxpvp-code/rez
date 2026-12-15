@@ -23,6 +23,9 @@ pub struct OverlaySpec {
 pub enum OverlayCommand {
     Show(Box<OverlaySpec>),
     Hide,
+    /// Editor preview at the center of the screen (`None` ends it). A game shown by
+    /// [`Show`](OverlayCommand::Show) wins while it is in the foreground.
+    Preview(Option<Box<Crosshair>>),
 }
 
 /// Decides show/hide from the foreground window, the per-game rules, the session toggle and

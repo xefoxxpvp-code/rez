@@ -45,5 +45,30 @@ export function useCrosshairPreview(crosshair: Crosshair | null, debounceMs = 0)
   return url;
 }
 
+/** The shapes offered by the simple editor. */
+export const SHAPES = ["cross", "crossDot", "t", "dot", "circle"] as const;
+export type Shape = (typeof SHAPES)[number];
+
+/** Which simple shape a crosshair is, or null when its mix of parts has no simple name. */
+export function shapeOf(c: Crosshair): Shape | null {
+  const lines = c.inner.enabled;
+  if (c.circle.enabled) return lines ? null : "circle";
+  if (!lines) return c.dot.enabled ? "dot" : null;
+  if (c.tStyle) return c.dot.enabled ? null : "t";
+  return c.dot.enabled ? "crossDot" : "cross";
+}
+
+/** The crosshair turned into `shape`; sizes, colour and outer lines are kept. */
+export function withShape(c: Crosshair, shape: Shape): Crosshair {
+  const lines = shape === "cross" || shape === "crossDot" || shape === "t";
+  return {
+    ...c,
+    tStyle: shape === "t",
+    inner: { ...c.inner, enabled: lines },
+    dot: { ...c.dot, enabled: shape === "crossDot" || shape === "dot" || shape === "circle" },
+    circle: { ...c.circle, enabled: shape === "circle" },
+  };
+}
+
 /** Colours offered as one-click swatches (the common pro picks first). */
 export const SWATCHES = ["#00FFFF", "#32FA32", "#FFFFFF", "#FAFA32", "#FF00FF", "#FF0000", "#7FFF00", "#FF8A00"];

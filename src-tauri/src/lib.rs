@@ -137,6 +137,13 @@ pub fn run() {
                 })
                 .build(),
         )
+        .on_window_event(|window, event| {
+            // The editor cannot end its on-screen preview once its WebView is destroyed.
+            if let tauri::WindowEvent::Destroyed = event
+                && let Some(state) = window.try_state::<AppState>() {
+                    let _ = state.input.send(Input::PreviewCrosshair(None));
+                }
+        })
         .setup(move |app| {
             let config_path = store::config_path();
             let mut config = store::load(&config_path);
@@ -197,6 +204,7 @@ pub fn run() {
             commands::save_crosshair,
             commands::delete_crosshair,
             commands::preview_crosshair,
+            commands::preview_crosshair_on_screen,
             commands::set_crosshair_settings,
             commands::import_crosshair_code,
             commands::import_crosshair_image,

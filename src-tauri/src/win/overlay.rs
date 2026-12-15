@@ -11,7 +11,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARA
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW,
     MonitorFromWindow, ReleaseDC, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    BLENDFUNCTION, DIB_RGB_COLORS, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    BLENDFUNCTION, DIB_RGB_COLORS, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -23,6 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::crosshair::director::{client_center, geometry, Geometry, OverlayCommand, OverlaySpec};
+use crate::crosshair::model::Crosshair;
 use crate::crosshair::render::render;
 use crate::runtime::OverlayApi;
 
@@ -67,12 +68,13 @@ impl OverlayApi for Win32Overlay {
 struct Drawn {
     center: (i32, i32),
     geometry: Geometry,
-    crosshair: crate::crosshair::model::Crosshair,
+    crosshair: Crosshair,
 }
 
 struct State {
     rx: Receiver<OverlayCommand>,
     spec: Option<OverlaySpec>,
+    preview: Option<Crosshair>,
     drawn: Option<Drawn>,
     visible: bool,
     image_dir: PathBuf,
@@ -99,7 +101,7 @@ fn run(rx: Receiver<OverlayCommand>, hwnd_tx: Sender<isize>, image_dir: PathBuf)
                 return;
             }
         };
-        let _ = STATE.set(Mutex::new(State { rx, spec: None, drawn: None, visible: false, image_dir }));
+        let _ = STATE.set(Mutex::new(State { rx, spec: None, preview: None, drawn: None, visible: false, image_dir }));
         SetTimer(Some(hwnd), TIMER_ID, TICK_MS, None);
         let _ = hwnd_tx.send(hwnd.0 as isize);
         let mut msg = MSG::default();
@@ -122,6 +124,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                                 s.drawn = None; // new crosshair or game: redraw and re-assert topmost
                             }
                             OverlayCommand::Hide => s.spec = None,
+                            OverlayCommand::Preview(c) => {
+                                s.preview = c.map(|c| *c);
+                                s.drawn = None;
+                            }
                         }
                     }
                     update(hwnd, &mut s);
@@ -142,55 +148,72 @@ fn hide(hwnd: HWND, s: &mut State) {
     }
 }
 
-/// Re-evaluates position and size from the foreground window; redraws only on change.
+/// Re-evaluates what to show from the foreground window; redraws only on change. The game's
+/// crosshair wins while the game is in the foreground, then the editor preview.
 fn update(hwnd: HWND, s: &mut State) {
-    let Some(spec) = s.spec.clone() else {
+    let target = s.spec.as_ref().and_then(game_target).or_else(|| s.preview.as_ref().map(preview_target));
+    let Some(next) = target else {
         hide(hwnd, s);
         return;
     };
-    unsafe {
-        let fg = GetForegroundWindow();
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(fg, Some(&mut pid));
-        if fg.is_invalid() || pid != spec.pid {
-            hide(hwnd, s);
-            return;
-        }
-        let mut rc = RECT::default();
-        if GetClientRect(fg, &mut rc).is_err() {
-            hide(hwnd, s);
-            return;
-        }
-        let mut tl = POINT { x: rc.left, y: rc.top };
-        let mut br = POINT { x: rc.right, y: rc.bottom };
-        let _ = ClientToScreen(fg, &mut tl);
-        let _ = ClientToScreen(fg, &mut br);
-        let center = client_center(tl.x, tl.y, br.x, br.y, (spec.crosshair.offset_x, spec.crosshair.offset_y));
-
-        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
-        let mode = if GetMonitorInfoW(hmon, &mut mi).as_bool() {
-            ((mi.rcMonitor.right - mi.rcMonitor.left) as u32, (mi.rcMonitor.bottom - mi.rcMonitor.top) as u32)
-        } else {
-            spec.native
-        };
-        let geo = geometry(mode, spec.native, spec.undistort);
-        let next = Drawn { center, geometry: geo, crosshair: spec.crosshair.clone() };
-        if s.drawn.as_ref() == Some(&next) && s.visible {
-            return;
-        }
-        let newly_shown = !s.visible || s.drawn.is_none();
-        if draw(hwnd, &next, &s.image_dir) {
+    if s.drawn.as_ref() == Some(&next) && s.visible {
+        return;
+    }
+    let newly_shown = !s.visible || s.drawn.is_none();
+    if draw(hwnd, &next, &s.image_dir) {
+        unsafe {
             // Re-assert topmost on every redraw: a borderless game may reorder its window when
             // it resizes after the mode change.
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
             if newly_shown {
                 let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             }
-            s.visible = true;
-            s.drawn = Some(next);
         }
+        s.visible = true;
+        s.drawn = Some(next);
     }
+}
+
+/// The game's crosshair over its client area, when the game is in the foreground.
+fn game_target(spec: &OverlaySpec) -> Option<Drawn> {
+    unsafe {
+        let fg = GetForegroundWindow();
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        if fg.is_invalid() || pid != spec.pid {
+            return None;
+        }
+        let mut rc = RECT::default();
+        GetClientRect(fg, &mut rc).ok()?;
+        let mut tl = POINT { x: rc.left, y: rc.top };
+        let mut br = POINT { x: rc.right, y: rc.bottom };
+        let _ = ClientToScreen(fg, &mut tl);
+        let _ = ClientToScreen(fg, &mut br);
+        let center = client_center(tl.x, tl.y, br.x, br.y, (spec.crosshair.offset_x, spec.crosshair.offset_y));
+        let mode = monitor_rect(fg, MONITOR_DEFAULTTONEAREST)
+            .map(|r| ((r.right - r.left) as u32, (r.bottom - r.top) as u32))
+            .unwrap_or(spec.native);
+        let geometry = geometry(mode, spec.native, spec.undistort);
+        Some(Drawn { center, geometry, crosshair: spec.crosshair.clone() })
+    }
+}
+
+/// The editor preview at the center of the monitor the user is looking at.
+/// shortcut: drawn unsqueezed, i.e. as on a desktop at native resolution (where the editor
+/// runs); squeeze it like `game_target` if previews ever happen during a stretched session.
+fn preview_target(c: &Crosshair) -> Drawn {
+    let r = monitor_rect(unsafe { GetForegroundWindow() }, MONITOR_DEFAULTTOPRIMARY).unwrap_or_default();
+    let size = ((r.right - r.left).max(0) as u32, (r.bottom - r.top).max(0) as u32);
+    Drawn {
+        center: client_center(r.left, r.top, r.right, r.bottom, (c.offset_x, c.offset_y)),
+        geometry: geometry(size, size, false),
+        crosshair: c.clone(),
+    }
+}
+
+fn monitor_rect(hwnd: HWND, fallback: windows::Win32::Graphics::Gdi::MONITOR_FROM_FLAGS) -> Option<RECT> {
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, fallback), &mut mi).as_bool().then_some(mi.rcMonitor) }
 }
 
 /// Renders the crosshair and pushes it to the layered window, centered on `d.center`.

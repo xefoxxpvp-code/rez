@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import CrosshairEditor from "../components/CrosshairEditor";
 import CrosshairPreview from "../components/CrosshairPreview";
+import Icon from "../components/Icon";
 import PasteCodeDialog from "../components/PasteCodeDialog";
 import { crosshairShareCode, deleteCrosshair, importCrosshairImage, pickPng, saveCrosshair } from "../lib/api";
 import { createAutosave } from "../lib/autosave";
@@ -75,7 +76,7 @@ export default function Crosshair({ config, onChanged }: Props) {
 
   const usedBy = (id: string) => config.games.filter((g) => g.crosshairId === id).map((g) => g.name);
 
-  const ghost = "h-11 rounded-full bg-white/5 px-5 text-xs font-extrabold uppercase tracking-wide transition-colors hover:bg-white/[0.08]";
+  const ghost = "inline-flex h-11 items-center gap-2 rounded-full bg-white/5 px-5 text-xs font-extrabold uppercase tracking-wide transition-colors hover:bg-white/[0.08]";
 
   return (
     <section className="flex flex-col gap-5">
@@ -85,6 +86,7 @@ export default function Crosshair({ config, onChanged }: Props) {
         </h2>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={ghost} onClick={() => setPasting(true)}>
+            <Icon name="paste" />
             {t("xh.paste")}
           </button>
           <button
@@ -102,13 +104,15 @@ export default function Crosshair({ config, onChanged }: Props) {
               }
             }}
           >
+            <Icon name="image" />
             {t("xh.importImage")}
           </button>
           <button
             type="button"
             onClick={() => void create({ ...BLANK, name: t("xh.newName") })}
-            className="h-11 rounded-full bg-white px-5 text-xs font-extrabold uppercase tracking-wide text-black transition-colors hover:bg-blue-500 hover:text-white"
+            className="inline-flex h-11 items-center gap-2 rounded-full bg-white px-5 text-xs font-extrabold uppercase tracking-wide text-black transition-colors hover:bg-blue-500 hover:text-white"
           >
+            <Icon name="plus" />
             {t("xh.new")}
           </button>
         </div>
@@ -149,6 +153,7 @@ export default function Crosshair({ config, onChanged }: Props) {
             <CrosshairEditor crosshair={draft} onChange={edit} />
             <div className="flex flex-wrap gap-2">
               <button type="button" className={ghost} onClick={() => void create({ ...draft, name: `${draft.name} (copie)` })}>
+                <Icon name="copy" />
                 {t("xh.duplicate")}
               </button>
               <button
@@ -160,11 +165,12 @@ export default function Crosshair({ config, onChanged }: Props) {
                   setMessage(t("xh.copied"));
                 }}
               >
+                <Icon name="code" />
                 {t("xh.copyCode")}
               </button>
               <button
                 type="button"
-                className="ml-auto h-10 rounded-xl bg-red-500/10 px-6 text-xs font-bold uppercase tracking-[0.1em] text-red-500 transition-colors hover:bg-red-500/20"
+                className="ml-auto inline-flex h-10 items-center gap-2 rounded-xl bg-red-500/10 px-6 text-xs font-bold uppercase tracking-[0.1em] text-red-500 transition-colors hover:bg-red-500/20"
                 onClick={async () => {
                   if (!window.confirm(t("xh.confirmDelete", { name: draft.name }))) return;
                   // A pending save of this crosshair would bring it back after deletion.
@@ -179,6 +185,7 @@ export default function Crosshair({ config, onChanged }: Props) {
                   }
                 }}
               >
+                <Icon name="trash" />
                 {t("xh.delete")}
               </button>
             </div>

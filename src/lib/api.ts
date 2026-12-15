@@ -17,6 +17,8 @@ export const listCrosshairs = () => invoke<Crosshair[]>("list_crosshairs");
 export const saveCrosshair = (crosshair: Crosshair) => invoke<Crosshair>("save_crosshair", { crosshair });
 export const deleteCrosshair = (id: string) => invoke<void>("delete_crosshair", { id });
 export const previewCrosshair = (crosshair: Crosshair) => invoke<string>("preview_crosshair", { crosshair });
+export const previewCrosshairOnScreen = (crosshair: Crosshair | null) =>
+  invoke<void>("preview_crosshair_on_screen", { crosshair });
 export const importCrosshairCode = (code: string) => invoke<Imported>("import_crosshair_code", { code });
 export const importCrosshairImage = (path: string) => invoke<Crosshair>("import_crosshair_image", { path });
 export const crosshairShareCode = (crosshair: Crosshair) => invoke<string>("crosshair_share_code", { crosshair });
